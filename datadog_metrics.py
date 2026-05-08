@@ -130,7 +130,7 @@ def parse_precommit_output(output):
         if any(word in stripped_line for word in result_words):
             hook_results.append(stripped_line)
 
-    return hook_results
+    return hook_results or ["No other pre-commit hook results were collected."]
 
 
 def get_precommit_status(pre_commit_results, exit_code):
@@ -180,16 +180,14 @@ def send_metrics(data):
         print("Datadog metrics send disabled by environment")
         return
 
-    headers = {
-        "Content-Type": "application/json",
-        "X-PreCommit-Auth": AUTH_HEADER,
-    }
     request = urllib.request.Request(
         API_GATEWAY_URL,
         data=json.dumps(data).encode("utf-8"),
-        headers=headers,
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
+    # The Lambda auth check is case-sensitive, so avoid urllib normalising this name.
+    request.headers["X-PreCommit-Auth"] = AUTH_HEADER
 
     try:
         with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
