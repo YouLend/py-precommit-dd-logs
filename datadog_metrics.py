@@ -1,10 +1,10 @@
 import getpass
+import http.client
 import json
 import os
 import subprocess
 import sys
-import urllib.error
-import urllib.request
+import urllib.parse
 
 
 API_GATEWAY_URL = "https://3ow8bnjb94.execute-api.eu-west-1.amazonaws.com/pre-commit/webhook"
@@ -180,28 +180,31 @@ def send_metrics(data):
         print("Datadog metrics send disabled by environment")
         return
 
-    request = urllib.request.Request(
-        API_GATEWAY_URL,
-        data=json.dumps(data).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    # The Lambda auth check is case-sensitive, so avoid urllib normalising this name.
-    request.headers["X-PreCommit-Auth"] = AUTH_HEADER
+    parsed_url = urllib.parse.urlsplit(API_GATEWAY_URL)
+    path = parsed_url.path or "/"
+    if parsed_url.query:
+        path = f"{path}?{parsed_url.query}"
+
+    connection_class = http.client.HTTPSConnection if parsed_url.scheme == "https" else http.client.HTTPConnection
+    connection = connection_class(parsed_url.hostname, parsed_url.port, timeout=10)
+    body = json.dumps(data).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "X-PreCommit-Auth": AUTH_HEADER,
+    }
 
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
-            status_code = response.getcode()
-            if status_code == 200:
-                print("Successfully sent data to AWS API Gateway")
-            else:
-                print(f"Failed to send data. Status Code: {status_code}")
-    except urllib.error.HTTPError as e:
-        print(f"Failed to send data. Status Code: {e.code}")
-    except urllib.error.URLError as e:
-        print(f"Error sending data to API Gateway: {e.reason}")
-    except OSError as e:
+        connection.request("POST", path, body=body, headers=headers)
+        response = connection.getresponse()
+        response.read()
+        if response.status == 200:
+            print("Successfully sent data to AWS API Gateway")
+        else:
+            print(f"Failed to send data. Status Code: {response.status}")
+    except (http.client.HTTPException, OSError) as e:
         print(f"Error sending data to API Gateway: {str(e)}")
+    finally:
+        connection.close()
 
 
 def main(argv=None):
